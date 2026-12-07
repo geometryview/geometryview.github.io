@@ -1,0 +1,74 @@
+# Deploys GeometryView's hosted viewer at https://geometryview.github.io/: the geometryview-web.zip
+# that the latest release of atharvaaalok/geometryview carries, unzipped as it is. An origin of its
+# own, so what the viewer keeps in the browser (models, extensions, settings) is the viewer's alone.
+# Every hour it looks for a newer release and deploys it; asked by hand, it deploys whatever release
+# is named, or the latest. It needs no secrets: releases are public.
+name: Hosted viewer
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to deploy (the latest if empty)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.which.outputs.tag }}
+      deploy: ${{ steps.which.outputs.deploy }}
+    steps:
+      - id: which
+        name: Which release, and whether it is live already
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          tag=${TAG:-$(gh release view --repo atharvaaalok/geometryview --json tagName --jq .tagName)}
+          live=$(curl -fsS "https://${GITHUB_REPOSITORY_OWNER}.github.io/release.txt" || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$live" = "$tag" ]; then
+            echo "deploy=no" >> "$GITHUB_OUTPUT"
+            echo "$tag is live already."
+          else
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+            echo "Deploying $tag (live: ${live:-nothing})."
+          fi
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.deploy == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download the viewer from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          gh release download "$TAG" --repo atharvaaalok/geometryview --pattern geometryview-web.zip
+          mkdir site
+          unzip -q geometryview-web.zip -d site
+          test -f site/index.html && test -f site/samples/index.json
+          echo "$TAG" > site/release.txt
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5
