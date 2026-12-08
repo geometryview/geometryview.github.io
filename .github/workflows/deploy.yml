@@ -63,6 +63,14 @@ jobs:
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           gh release download "$TAG" --repo atharvaaalok/geometryview --pattern geometryview-web.zip
+          # The zip is the one the release lists, byte for byte.
+          want=$(gh api "repos/atharvaaalok/geometryview/releases/tags/$TAG" \
+                   --jq '.assets[] | select(.name == "geometryview-web.zip") | .digest')
+          got="sha256:$(sha256sum geometryview-web.zip | cut -d' ' -f1)"
+          if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            echo "geometryview-web.zip is $got; the release lists ${want:-no digest}." >&2
+            exit 1
+          fi
           mkdir site
           unzip -q geometryview-web.zip -d site
           test -f site/index.html && test -f site/samples/index.json
